@@ -1,0 +1,52 @@
+[package]
+name = "embassy-mcx"
+description = "Embassy support for NXP MCX Series MCUs"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+keywords = ["no-std", "arm", "cortex-m", "nxp", "mcx", "embassy"]
+categories = ["embedded", "no-std"]
+readme = "README.md"
+authors = ["Logiase Song <logiase.song@gmail.com>"]
+repository = "https://github.com/mcx-rs/embassy-mcx"
+
+[features]
+default = ["rt"]
+
+defmt = ["dep:defmt"]
+rt = ["mcx-pac/rt"]
+
+# TODO: support more devices
+mcxa156 = ["mcx-pac/mcxa156"]
+mcxa256 = ["mcx-pac/mcxa256"]
+
+[dependencies]
+## Architecture
+cortex-m = { version = ">=0.7.7,<0.8" }
+cortex-m-rt = { version = ">=0.7.5,<0.8" }
+critical-section = "1.2"
+## Device
+mcx-pac = { version = "0.2.1" }
+## Embassy
+embassy-embedded-hal = { version = "0.4.0" }
+embassy-hal-internal = { version = "0.3.0", features = [
+    "cortex-m",
+    "prio-bits-3",
+] }
+## Embedded HAL
+embedded-hal-02 = { package = "embedded-hal", version = "0.2.6", features = [
+    "unproven",
+] }
+embedded-hal-1 = { package = "embedded-hal", version = "1.0" }
+embedded-hal-async = { version = "1.0" }
+embedded-hal-nb = { version = "1.0" }
+## Others
+defmt = { version = "1.0.1", optional = true }
+
+
+[build-dependencies]
+proc-macro2 = "1"
+quote = "1"
+mcx-pac = { version = "0.2.1", default-features = false, features = [
+    "metadata",
+] }
