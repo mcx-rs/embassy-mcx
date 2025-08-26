@@ -2,8 +2,6 @@
 
 #![macro_use]
 
-use core::convert::Infallible;
-
 use critical_section::CriticalSection;
 use embassy_hal_internal::{Peri, PeripheralType, impl_peripheral};
 
@@ -21,6 +19,31 @@ pub trait Pin: PeripheralType + Into<AnyPin> + SealedPin + Sized + 'static {
     fn port(&self) -> u8 {
         self._port()
     }
+}
+
+/// Pull resistor configuration.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Pull {
+    /// No pull.
+    None,
+    /// Internal pull-up resistor.
+    Up,
+    /// Internal pull-down resistor.
+    Down,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Speed {
+    Slow,
+    Fast,
+}
+
+/// Digital input or output level.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Level {
+    Low,
+    High,
 }
 
 /// Type-erased GPIO pin.
@@ -50,31 +73,6 @@ pub struct Output<'d> {
 /// GPIO output open-drain driver.
 pub struct OutputOpenDrain<'d> {
     pub(crate) pin: Flex<'d>,
-}
-
-/// Pull resistor configuration.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum Pull {
-    /// No pull.
-    None,
-    /// Internal pull-up resistor.
-    Up,
-    /// Internal pull-down resistor.
-    Down,
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub enum Speed {
-    Slow,
-    Fast,
-}
-
-/// Digital input or output level.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub enum Level {
-    Low,
-    High,
 }
 
 pub(crate) trait SealedPin {
@@ -463,6 +461,21 @@ impl From<Level> for bool {
     }
 }
 
+/// IRQ handler for GPIO.
+#[cfg(feature = "rt")]
+pub(crate) fn irq_handler(gpion: u8, wakers: &[embassy_sync::waitqueue::AtomicWaker]) {
+    let gpio = unsafe {
+        crate::pac::gpio::GPIO::from_ptr(crate::pac::gpio::ADDRESSES[gpion as usize] as _)
+    };
+    let isf = gpio.ISFR(0).read().0;
+    for pin in 0..wakers.len() {
+        if (1 << pin) & isf != 0 {
+            wakers[pin].wake();
+        }
+    }
+    gpio.ISFR(0).write(|r| r.0 = 0xFFFFFFFF);
+}
+
 #[inline]
 pub(crate) unsafe fn init(_cs: CriticalSection) {
     unsafe { crate::_generated::_init_ports() }
@@ -487,232 +500,243 @@ macro_rules! impl_pin {
     };
 }
 
-impl<'d> embedded_hal_02::digital::v2::InputPin for Input<'d> {
-    type Error = Infallible;
-    #[inline]
-    fn is_high(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_high())
-    }
-    #[inline]
-    fn is_low(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_low())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::OutputPin for Output<'d> {
-    type Error = Infallible;
-    #[inline]
-    fn set_high(&mut self) -> Result<(), Self::Error> {
-        self.set_high();
-        Ok(())
-    }
-    #[inline]
-    fn set_low(&mut self) -> Result<(), Self::Error> {
-        self.set_low();
-        Ok(())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::StatefulOutputPin for Output<'d> {
-    #[inline]
-    fn is_set_high(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_set_high())
-    }
-    #[inline]
-    fn is_set_low(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_set_low())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::ToggleableOutputPin for Output<'d> {
-    type Error = Infallible;
-    #[inline]
-    fn toggle(&mut self) -> Result<(), Self::Error> {
-        self.toggle();
-        Ok(())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::InputPin for OutputOpenDrain<'d> {
-    type Error = Infallible;
-    #[inline]
-    fn is_high(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_high())
-    }
-    #[inline]
-    fn is_low(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_low())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::OutputPin for OutputOpenDrain<'d> {
-    type Error = Infallible;
-    #[inline]
-    fn set_high(&mut self) -> Result<(), Self::Error> {
-        self.set_high();
-        Ok(())
-    }
-    #[inline]
-    fn set_low(&mut self) -> Result<(), Self::Error> {
-        self.set_low();
-        Ok(())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::StatefulOutputPin for OutputOpenDrain<'d> {
-    #[inline]
-    fn is_set_high(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_set_high())
-    }
-    #[inline]
-    fn is_set_low(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_set_low())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::ToggleableOutputPin for OutputOpenDrain<'d> {
-    type Error = Infallible;
-    #[inline]
-    fn toggle(&mut self) -> Result<(), Self::Error> {
-        self.toggle();
-        Ok(())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::InputPin for Flex<'d> {
-    type Error = Infallible;
-    #[inline]
-    fn is_high(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_high())
-    }
-    #[inline]
-    fn is_low(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_low())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::OutputPin for Flex<'d> {
-    type Error = Infallible;
-    #[inline]
-    fn set_high(&mut self) -> Result<(), Self::Error> {
-        self.set_high();
-        Ok(())
-    }
-    #[inline]
-    fn set_low(&mut self) -> Result<(), Self::Error> {
-        self.set_low();
-        Ok(())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::StatefulOutputPin for Flex<'d> {
-    #[inline]
-    fn is_set_high(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_set_high())
-    }
-    #[inline]
-    fn is_set_low(&self) -> Result<bool, Self::Error> {
-        Ok(self.is_set_low())
-    }
-}
-impl<'d> embedded_hal_02::digital::v2::ToggleableOutputPin for Flex<'d> {
-    type Error = Infallible;
-    #[inline]
-    fn toggle(&mut self) -> Result<(), Self::Error> {
-        self.toggle();
-        Ok(())
-    }
-}
+mod eh02_impl {
+    use core::convert::Infallible;
 
-impl<'d> embedded_hal_1::digital::ErrorType for Input<'d> {
-    type Error = Infallible;
+    use super::{Flex, Input, Output, OutputOpenDrain};
+
+    impl<'d> embedded_hal_02::digital::v2::InputPin for Input<'d> {
+        type Error = Infallible;
+        #[inline]
+        fn is_high(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_high())
+        }
+        #[inline]
+        fn is_low(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_low())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::OutputPin for Output<'d> {
+        type Error = Infallible;
+        #[inline]
+        fn set_high(&mut self) -> Result<(), Self::Error> {
+            self.set_high();
+            Ok(())
+        }
+        #[inline]
+        fn set_low(&mut self) -> Result<(), Self::Error> {
+            self.set_low();
+            Ok(())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::StatefulOutputPin for Output<'d> {
+        #[inline]
+        fn is_set_high(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_set_high())
+        }
+        #[inline]
+        fn is_set_low(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_set_low())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::ToggleableOutputPin for Output<'d> {
+        type Error = Infallible;
+        #[inline]
+        fn toggle(&mut self) -> Result<(), Self::Error> {
+            self.toggle();
+            Ok(())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::InputPin for OutputOpenDrain<'d> {
+        type Error = Infallible;
+        #[inline]
+        fn is_high(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_high())
+        }
+        #[inline]
+        fn is_low(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_low())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::OutputPin for OutputOpenDrain<'d> {
+        type Error = Infallible;
+        #[inline]
+        fn set_high(&mut self) -> Result<(), Self::Error> {
+            self.set_high();
+            Ok(())
+        }
+        #[inline]
+        fn set_low(&mut self) -> Result<(), Self::Error> {
+            self.set_low();
+            Ok(())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::StatefulOutputPin for OutputOpenDrain<'d> {
+        #[inline]
+        fn is_set_high(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_set_high())
+        }
+        #[inline]
+        fn is_set_low(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_set_low())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::ToggleableOutputPin for OutputOpenDrain<'d> {
+        type Error = Infallible;
+        #[inline]
+        fn toggle(&mut self) -> Result<(), Self::Error> {
+            self.toggle();
+            Ok(())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::InputPin for Flex<'d> {
+        type Error = Infallible;
+        #[inline]
+        fn is_high(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_high())
+        }
+        #[inline]
+        fn is_low(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_low())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::OutputPin for Flex<'d> {
+        type Error = Infallible;
+        #[inline]
+        fn set_high(&mut self) -> Result<(), Self::Error> {
+            self.set_high();
+            Ok(())
+        }
+        #[inline]
+        fn set_low(&mut self) -> Result<(), Self::Error> {
+            self.set_low();
+            Ok(())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::StatefulOutputPin for Flex<'d> {
+        #[inline]
+        fn is_set_high(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_set_high())
+        }
+        #[inline]
+        fn is_set_low(&self) -> Result<bool, Self::Error> {
+            Ok(self.is_set_low())
+        }
+    }
+    impl<'d> embedded_hal_02::digital::v2::ToggleableOutputPin for Flex<'d> {
+        type Error = Infallible;
+        #[inline]
+        fn toggle(&mut self) -> Result<(), Self::Error> {
+            self.toggle();
+            Ok(())
+        }
+    }
 }
-impl<'d> embedded_hal_1::digital::InputPin for Input<'d> {
-    #[inline]
-    fn is_high(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_high())
+mod eh10_impl {
+    use core::convert::Infallible;
+
+    use super::{Flex, Input, Output, OutputOpenDrain};
+
+    impl<'d> embedded_hal_1::digital::ErrorType for Input<'d> {
+        type Error = Infallible;
     }
-    #[inline]
-    fn is_low(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_low())
+    impl<'d> embedded_hal_1::digital::InputPin for Input<'d> {
+        #[inline]
+        fn is_high(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_high())
+        }
+        #[inline]
+        fn is_low(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_low())
+        }
     }
-}
-impl<'d> embedded_hal_1::digital::ErrorType for Output<'d> {
-    type Error = Infallible;
-}
-impl<'d> embedded_hal_1::digital::OutputPin for Output<'d> {
-    #[inline]
-    fn set_high(&mut self) -> Result<(), Self::Error> {
-        Ok(self.set_high())
+    impl<'d> embedded_hal_1::digital::ErrorType for Output<'d> {
+        type Error = Infallible;
     }
-    #[inline]
-    fn set_low(&mut self) -> Result<(), Self::Error> {
-        Ok(self.set_low())
+    impl<'d> embedded_hal_1::digital::OutputPin for Output<'d> {
+        #[inline]
+        fn set_high(&mut self) -> Result<(), Self::Error> {
+            Ok(self.set_high())
+        }
+        #[inline]
+        fn set_low(&mut self) -> Result<(), Self::Error> {
+            Ok(self.set_low())
+        }
     }
-}
-impl<'d> embedded_hal_1::digital::StatefulOutputPin for Output<'d> {
-    #[inline]
-    fn is_set_high(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_set_high())
+    impl<'d> embedded_hal_1::digital::StatefulOutputPin for Output<'d> {
+        #[inline]
+        fn is_set_high(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_set_high())
+        }
+        #[inline]
+        fn is_set_low(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_set_low())
+        }
     }
-    #[inline]
-    fn is_set_low(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_set_low())
+    impl<'d> embedded_hal_1::digital::ErrorType for OutputOpenDrain<'d> {
+        type Error = Infallible;
     }
-}
-impl<'d> embedded_hal_1::digital::ErrorType for OutputOpenDrain<'d> {
-    type Error = Infallible;
-}
-impl<'d> embedded_hal_1::digital::InputPin for OutputOpenDrain<'d> {
-    #[inline]
-    fn is_high(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_high())
+    impl<'d> embedded_hal_1::digital::InputPin for OutputOpenDrain<'d> {
+        #[inline]
+        fn is_high(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_high())
+        }
+        #[inline]
+        fn is_low(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_low())
+        }
     }
-    #[inline]
-    fn is_low(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_low())
+    impl<'d> embedded_hal_1::digital::OutputPin for OutputOpenDrain<'d> {
+        #[inline]
+        fn set_high(&mut self) -> Result<(), Self::Error> {
+            Ok(self.set_high())
+        }
+        #[inline]
+        fn set_low(&mut self) -> Result<(), Self::Error> {
+            Ok(self.set_low())
+        }
     }
-}
-impl<'d> embedded_hal_1::digital::OutputPin for OutputOpenDrain<'d> {
-    #[inline]
-    fn set_high(&mut self) -> Result<(), Self::Error> {
-        Ok(self.set_high())
+    impl<'d> embedded_hal_1::digital::StatefulOutputPin for OutputOpenDrain<'d> {
+        #[inline]
+        fn is_set_high(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_set_high())
+        }
+        #[inline]
+        fn is_set_low(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_set_low())
+        }
     }
-    #[inline]
-    fn set_low(&mut self) -> Result<(), Self::Error> {
-        Ok(self.set_low())
+    impl<'d> embedded_hal_1::digital::ErrorType for Flex<'d> {
+        type Error = Infallible;
     }
-}
-impl<'d> embedded_hal_1::digital::StatefulOutputPin for OutputOpenDrain<'d> {
-    #[inline]
-    fn is_set_high(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_set_high())
+    impl<'d> embedded_hal_1::digital::InputPin for Flex<'d> {
+        #[inline]
+        fn is_high(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_high())
+        }
+        #[inline]
+        fn is_low(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_low())
+        }
     }
-    #[inline]
-    fn is_set_low(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_set_low())
+    impl<'d> embedded_hal_1::digital::OutputPin for Flex<'d> {
+        #[inline]
+        fn set_high(&mut self) -> Result<(), Self::Error> {
+            Ok(self.set_high())
+        }
+        #[inline]
+        fn set_low(&mut self) -> Result<(), Self::Error> {
+            Ok(self.set_low())
+        }
     }
-}
-impl<'d> embedded_hal_1::digital::ErrorType for Flex<'d> {
-    type Error = Infallible;
-}
-impl<'d> embedded_hal_1::digital::InputPin for Flex<'d> {
-    #[inline]
-    fn is_high(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_high())
-    }
-    #[inline]
-    fn is_low(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_low())
-    }
-}
-impl<'d> embedded_hal_1::digital::OutputPin for Flex<'d> {
-    #[inline]
-    fn set_high(&mut self) -> Result<(), Self::Error> {
-        Ok(self.set_high())
-    }
-    #[inline]
-    fn set_low(&mut self) -> Result<(), Self::Error> {
-        Ok(self.set_low())
-    }
-}
-impl<'d> embedded_hal_1::digital::StatefulOutputPin for Flex<'d> {
-    #[inline]
-    fn is_set_high(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_set_high())
-    }
-    #[inline]
-    fn is_set_low(&mut self) -> Result<bool, Self::Error> {
-        Ok((*self).is_set_low())
+    impl<'d> embedded_hal_1::digital::StatefulOutputPin for Flex<'d> {
+        #[inline]
+        fn is_set_high(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_set_high())
+        }
+        #[inline]
+        fn is_set_low(&mut self) -> Result<bool, Self::Error> {
+            Ok((*self).is_set_low())
+        }
     }
 }

@@ -92,3 +92,23 @@ pub fn init(_config: Config) -> Peripherals {
         peripherals
     })
 }
+
+pub mod mode {
+    trait SealedMode {}
+
+    /// Operation mode for a peripheral.
+    #[allow(private_bounds)]
+    pub trait Mode: SealedMode {}
+
+    pub struct Blocking {}
+    pub struct Async {}
+
+    macro_rules! impl_mode {
+        ($name:ident) => {
+            impl SealedMode for $name {}
+            impl Mode for $name {}
+        };
+    }
+    impl_mode!(Blocking);
+    impl_mode!(Async);
+}

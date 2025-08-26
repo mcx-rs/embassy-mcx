@@ -20,10 +20,13 @@ fn generate() {
     let peripherals = generate_peripherals_embassy_definition();
     let interrupts = generate_interrupts_embassy_definition();
     let init_ports = generate_init_ports();
+    let gpio = generate_gpio();
+
     let tokens = quote! {
         #peripherals
         #interrupts
         #init_ports
+        #gpio
     };
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
@@ -74,11 +77,18 @@ fn generate_init_ports() -> TokenStream {
 }
 
 fn generate_peripherals_embassy_definition() -> TokenStream {
-    let peripherals: Vec<_> = METADATA
+    let mut peripherals: Vec<_> = METADATA
         .pins
         .iter()
         .map(|pin| format_ident!("{}", pin.name))
         .collect();
+    peripherals.extend(
+        METADATA
+            .peripherals
+            .iter()
+            .map(|p| format_ident!("{}", p.name)),
+    );
+
     let pins: Vec<_> = METADATA
         .pins
         .iter()
@@ -102,9 +112,78 @@ fn generate_interrupts_embassy_definition() -> TokenStream {
         .iter()
         .map(|i| format_ident!("{}", i.name))
         .collect();
-    quote! {
-        embassy_hal_internal::interrupt_mod!(#(#interrupts,)*);
+
+    quote! { embassy_hal_internal::interrupt_mod!(#(#interrupts,)*); }
+}
+
+fn generate_gpio() -> TokenStream {
+    let mut tokens = TokenStream::new();
+
+    let mut pin_max: HashMap<u8, u8> = HashMap::new();
+    for pin in METADATA.pins {
+        let splits: Vec<_> = pin.name.split("_").collect();
+        let port: u8 = splits[0].strip_prefix("P").unwrap().parse().unwrap();
+        let pin: u8 = splits[1].parse().unwrap();
+        if *pin_max.entry(port).or_default() < pin {
+            pin_max.insert(port, pin);
+        }
     }
+    let waker_tokens: TokenStream = {
+        let n = pin_max.len();
+        let wakers: Vec<_> = pin_max
+            .iter()
+            .map(|(port, size)| {
+                let name = format_ident!("GPIO{}_WAKERS", port);
+                let size = (*size + 1) as usize;
+                quote! { static #name: [AtomicWaker; #size] = [const { AtomicWaker::new() }; #size]; }
+            })
+            .collect();
+        let members = (0..n).map(|n| {
+            let name = format_ident!("GPIO{}_WAKERS", n);
+            quote! { &#name }
+        });
+        quote! {
+            #(#wakers)*
+            pub(crate) static GPIO_WAKERS: [&[AtomicWaker]; #n] = [
+                #(#members),*
+            ];
+        }
+    };
+
+    let irq_handler_tokens: Vec<_> = METADATA
+        .peripherals
+        .iter()
+        .filter(|p| p.name.starts_with("GPIO"))
+        .map(|p| {
+            let pname = format_ident!("{}", p.name);
+            let mut tokens = TokenStream::new();
+            for irq in p.interrupts {
+                let irq_name = format_ident!("{}", irq.name);
+                tokens.extend(quote! {
+                    #[interrupt]
+                    fn #irq_name() {
+                        crate::gpio::irq_handler(crate::pac::gpio::#pname::number(), wakers::GPIO_WAKERS[crate::pac::gpio::#pname::number() as usize]);
+                    }
+                })
+            }
+            tokens
+        })
+        .collect();
+
+    tokens.extend(quote! {
+        #[cfg(feature = "rt")]
+        pub(crate) mod _gpio {
+            pub(crate) mod wakers {
+                use embassy_sync::waitqueue::AtomicWaker;
+                #waker_tokens
+            }
+
+            use crate::pac::interrupt;
+            #(#irq_handler_tokens)*
+        }
+    });
+
+    tokens
 }
 
 fn rustfmt(path: impl AsRef<Path>) {

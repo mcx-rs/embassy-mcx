@@ -26,13 +26,14 @@ cortex-m = { version = ">=0.7.7,<0.8" }
 cortex-m-rt = { version = ">=0.7.5,<0.8" }
 critical-section = "1.2"
 ## Device
-mcx-pac = { version = "0.2.1" }
+mcx-pac = { version = "0.2.2", path = "../mcx-pac" }
 ## Embassy
 embassy-embedded-hal = { version = "0.4.0" }
 embassy-hal-internal = { version = "0.3.0", features = [
     "cortex-m",
     "prio-bits-3",
 ] }
+embassy-sync = { version = "0.7.1" }
 ## Embedded HAL
 embedded-hal-02 = { package = "embedded-hal", version = "0.2.6", features = [
     "unproven",
@@ -47,6 +48,6 @@ defmt = { version = "1.0.1", optional = true }
 [build-dependencies]
 proc-macro2 = "1"
 quote = "1"
-mcx-pac = { version = "0.2.1", default-features = false, features = [
+mcx-pac = { version = "0.2.2", path = "../mcx-pac", default-features = false, features = [
     "metadata",
 ] }
