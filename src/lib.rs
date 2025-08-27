@@ -4,6 +4,9 @@ use mcx_pac as pac;
 
 pub mod gpio;
 
+#[cfg(feature = "_time-driver")]
+mod time_driver;
+
 pub(crate) mod _generated {
     #![allow(dead_code)]
     #![allow(unused_imports)]
@@ -78,16 +81,31 @@ macro_rules! bind_interrupts {
 
 /// `embassy-mcx` global configuration.
 #[non_exhaustive]
-#[derive(Clone, Copy, Default)]
-pub struct Config {}
+#[derive(Clone, Copy)]
+pub struct Config {
+    #[cfg(feature = "_time-driver")]
+    pub time_interrupt_priority: crate::interrupt::Priority,
+}
 
-pub fn init(_config: Config) -> Peripherals {
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            time_interrupt_priority: crate::interrupt::Priority::P0,
+        }
+    }
+}
+
+pub fn init(config: Config) -> Peripherals {
     critical_section::with(|cs| {
         let peripherals = Peripherals::take_with_cs(cs);
+        unsafe { cortex_m::interrupt::enable() }
 
         unsafe {
             crate::gpio::init(cs);
         }
+
+        #[cfg(feature = "_time-driver")]
+        crate::time_driver::init(cs, config.time_interrupt_priority);
 
         peripherals
     })
