@@ -170,6 +170,19 @@ fn generate_gpio() -> TokenStream {
         })
         .collect();
 
+    let enable_irq_tokens: Vec<_> = METADATA
+        .interrupts
+        .iter()
+        .filter(|i| i.name.starts_with("GPIO"))
+        .map(|i| {
+            let name = format_ident!("{}", i.name);
+            quote! {
+                crate::interrupt::#name.unpend();
+                unsafe { crate::interrupt::#name.enable() }
+            }
+        })
+        .collect();
+
     tokens.extend(quote! {
         #[cfg(feature = "rt")]
         pub(crate) mod _gpio {
@@ -180,6 +193,11 @@ fn generate_gpio() -> TokenStream {
 
             use crate::pac::interrupt;
             #(#irq_handler_tokens)*
+
+            pub(crate) fn enable_irq() {
+                use embassy_hal_internal::interrupt::InterruptExt;
+                #(#enable_irq_tokens)*
+            }
         }
     });
 

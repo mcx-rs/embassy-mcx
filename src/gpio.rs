@@ -2,8 +2,14 @@
 
 #![macro_use]
 
+use core::{
+    pin::Pin as FuturePin,
+    task::{Context, Poll},
+};
+
 use critical_section::CriticalSection;
 use embassy_hal_internal::{Peri, PeripheralType, impl_peripheral};
+use embassy_sync::waitqueue::AtomicWaker;
 
 /// GPIO pin trait.
 #[allow(private_bounds)]
@@ -46,6 +52,26 @@ pub enum Level {
     High,
 }
 
+#[repr(u8)]
+#[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
+pub enum InterruptLevel {
+    #[default]
+    Disabled = 0u8,
+    DMARisingEdge = 1u8,
+    DMAFallingEdge = 2u8,
+    DMAEitherEdge = 3u8,
+    FlagRisingEdge = 5u8,
+    FlagFallingEdge = 6u8,
+    FlagEitherEdge = 7u8,
+    IrqLogicZero = 8u8,
+    IrqRisingEdge = 9u8,
+    IrqFallingEdge = 0xA,
+    IrqEitherEdge = 0xB,
+    IrqLogicOne = 0xC,
+    ActiveHighTriggerOutputEnable = 0xD,
+    ActiveKiwTruggerOutputEnable = 0xE,
+}
+
 /// Type-erased GPIO pin.
 pub struct AnyPin {
     pub(crate) port_pin: u8,
@@ -73,6 +99,11 @@ pub struct Output<'d> {
 /// GPIO output open-drain driver.
 pub struct OutputOpenDrain<'d> {
     pub(crate) pin: Flex<'d>,
+}
+
+#[must_use = "futures do nothing unless you `.await` or poll them"]
+pub struct InputFuture<'d> {
+    pin: Peri<'d, AnyPin>,
 }
 
 pub(crate) trait SealedPin {
@@ -284,6 +315,31 @@ impl<'d> Flex<'d> {
     pub fn get_output_level(&self) -> Level {
         self.is_set_high().into()
     }
+
+    #[inline]
+    pub async fn wait_for_high(&mut self) {
+        InputFuture::new(self.pin.reborrow(), InterruptLevel::IrqLogicOne).await;
+    }
+
+    #[inline]
+    pub async fn wait_for_low(&mut self) {
+        InputFuture::new(self.pin.reborrow(), InterruptLevel::IrqLogicZero).await;
+    }
+
+    #[inline]
+    pub async fn wait_for_rising_edge(&mut self) {
+        InputFuture::new(self.pin.reborrow(), InterruptLevel::IrqRisingEdge).await;
+    }
+
+    #[inline]
+    pub async fn wait_for_falling_edge(&mut self) {
+        InputFuture::new(self.pin.reborrow(), InterruptLevel::IrqRisingEdge).await;
+    }
+
+    #[inline]
+    pub async fn wait_for_any_edge(&mut self) {
+        InputFuture::new(self.pin.reborrow(), InterruptLevel::IrqRisingEdge).await;
+    }
 }
 impl<'d> Drop for Flex<'d> {
     #[inline]
@@ -317,6 +373,31 @@ impl<'d> Input<'d> {
     #[inline]
     pub fn get_level(&self) -> Level {
         self.pin.get_level()
+    }
+
+    #[inline]
+    pub async fn wait_for_high(&mut self) {
+        self.pin.wait_for_high().await;
+    }
+
+    #[inline]
+    pub async fn wait_for_low(&mut self) {
+        self.pin.wait_for_low().await;
+    }
+
+    #[inline]
+    pub async fn wait_for_rising_edge(&mut self) {
+        self.pin.wait_for_rising_edge().await;
+    }
+
+    #[inline]
+    pub async fn wait_for_falling_edge(&mut self) {
+        self.pin.wait_for_falling_edge().await;
+    }
+
+    #[inline]
+    pub async fn wait_for_any_edge(&mut self) {
+        self.pin.wait_for_any_edge().await;
     }
 }
 
@@ -442,6 +523,67 @@ impl<'d> OutputOpenDrain<'d> {
     pub fn toggle(&mut self) {
         self.pin.toggle();
     }
+
+    #[inline]
+    pub async fn wait_for_high(&mut self) {
+        self.pin.wait_for_high().await;
+    }
+
+    #[inline]
+    pub async fn wait_for_low(&mut self) {
+        self.pin.wait_for_low().await;
+    }
+
+    #[inline]
+    pub async fn wait_for_rising_edge(&mut self) {
+        self.pin.wait_for_rising_edge().await;
+    }
+
+    #[inline]
+    pub async fn wait_for_falling_edge(&mut self) {
+        self.pin.wait_for_falling_edge().await;
+    }
+
+    #[inline]
+    pub async fn wait_for_any_edge(&mut self) {
+        self.pin.wait_for_any_edge().await;
+    }
+}
+
+impl<'d> InputFuture<'d> {
+    fn new(pin: Peri<'d, AnyPin>, level: InterruptLevel) -> Self {
+        pin.gpio_block().ICR(pin.pin() as usize).write(|r| {
+            r.set_IRQC(level as u8); // Set interrupt configuration
+            r.set_ISF(true); // Clear any previous interrupt flag
+        });
+        Self { pin }
+    }
+
+    #[inline]
+    fn waker(&self) -> &'static AtomicWaker {
+        &crate::_generated::_gpio::wakers::GPIO_WAKERS[self.pin.port() as usize]
+            [self.pin.pin() as usize]
+    }
+
+    #[inline]
+    fn icr(&self) -> crate::pac::common::Reg<crate::pac::gpio::regs::ICR, crate::pac::common::RW> {
+        self.pin.gpio_block().ICR(self.pin.pin() as usize)
+    }
+}
+impl<'d> Future for InputFuture<'d> {
+    type Output = ();
+
+    fn poll(self: FuturePin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let waker = self.waker();
+        waker.register(cx.waker());
+
+        if self.icr().read().ISF() {
+            self.icr().write(|r| r.set_ISF(true)); // Clear interrupt flag
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
 }
 
 impl From<bool> for Level {
@@ -467,18 +609,19 @@ pub(crate) fn irq_handler(gpion: u8, wakers: &[embassy_sync::waitqueue::AtomicWa
     let gpio = unsafe {
         crate::pac::gpio::GPIO::from_ptr(crate::pac::gpio::ADDRESSES[gpion as usize] as _)
     };
-    let isf = gpio.ISFR(0).read().0;
     for pin in 0..wakers.len() {
-        if (1 << pin) & isf != 0 {
+        if gpio.ICR(pin).read().ISF() {
+            // Disable any interrupt but do not clear interrupt flag
+            gpio.ICR(pin).write(|r| r.set_IRQC(0));
             wakers[pin].wake();
         }
     }
-    gpio.ISFR(0).write(|r| r.0 = 0xFFFFFFFF);
 }
 
 #[inline]
 pub(crate) unsafe fn init(_cs: CriticalSection) {
     unsafe { crate::_generated::_init_ports() }
+    crate::_generated::_gpio::enable_irq();
 }
 
 macro_rules! impl_pin {
@@ -737,6 +880,91 @@ mod eh10_impl {
         #[inline]
         fn is_set_low(&mut self) -> Result<bool, Self::Error> {
             Ok((*self).is_set_low())
+        }
+    }
+}
+mod eh_async {
+    use super::{Flex, Input, OutputOpenDrain};
+
+    impl<'d> embedded_hal_async::digital::Wait for Flex<'d> {
+        #[inline]
+        async fn wait_for_high(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_high().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_low(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_low().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_rising_edge(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_rising_edge().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_falling_edge(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_falling_edge().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_any_edge(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_any_edge().await;
+            Ok(())
+        }
+    }
+    impl<'d> embedded_hal_async::digital::Wait for Input<'d> {
+        #[inline]
+        async fn wait_for_high(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_high().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_low(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_low().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_rising_edge(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_rising_edge().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_falling_edge(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_falling_edge().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_any_edge(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_any_edge().await;
+            Ok(())
+        }
+    }
+    impl<'d> embedded_hal_async::digital::Wait for OutputOpenDrain<'d> {
+        #[inline]
+        async fn wait_for_high(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_high().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_low(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_low().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_rising_edge(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_rising_edge().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_falling_edge(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_falling_edge().await;
+            Ok(())
+        }
+        #[inline]
+        async fn wait_for_any_edge(&mut self) -> Result<(), Self::Error> {
+            self.wait_for_any_edge().await;
+            Ok(())
         }
     }
 }
